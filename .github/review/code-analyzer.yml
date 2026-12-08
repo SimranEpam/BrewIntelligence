@@ -1,0 +1,25 @@
+# Salesforce Code Analyzer config (optional). Used by the Code Analyzer VS Code extension when present in the repo root.
+# Severity scale: 1 Critical, 2 High, 3 Moderate, 4 Low, 5 Info
+log_level: 3
+rules:
+  pmd:
+    ApexCRUDViolation:
+      severity: 1
+    ApexSharingViolations:
+      severity: 1
+    ApexSOQLInjection:
+      severity: 1
+    ApexXSSFromEscapeFalse:
+      severity: 1
+    ApexInsecureEndpoint:
+      severity: 1
+    OperationWithLimitsInLoop:
+      severity: 1
+    AvoidHardcodingId:
+      severity: 1
+    EmptyCatchBlock:
+      severity: 2
+    ApexUnitTestClassShouldHaveAsserts:
+      severity: 2
+    ApexUnitTestShouldNotUseSeeAllDataTrue:
+      severity: 1

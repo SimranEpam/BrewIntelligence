@@ -1,0 +1,10 @@
+# Active waivers. Every entry needs all fields. Expired entries are ignored by the reviewer.
+# Blockers need an approver from security or architecture.
+waivers: []
+# Example:
+# waivers:
+#   - rule: APX-B02
+#     path: force-app/main/default/classes/LegacyBatch.cls
+#     reason: Needs system-level access to reconcile records; reviewed for data exposure.
+#     approver: jane.doe
+#     expires: 2026-12-31
