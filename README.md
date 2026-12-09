@@ -1,56 +1,111 @@
-# Automated Salesforce Documentation Agent (POC)
+# Salesforce Documentation Agent
 
-A lightweight agent that keeps Markdown documentation for Salesforce components up to date. On each merge to `main`, it detects changed metadata, generates or updates the matching `.md` files, and opens a merge request for human review.
+Keeps one Markdown document per **module** current in this repository. When a pull
+request is opened against Salesforce metadata, the agent works out which modules the
+changed files belong to, writes those modules' documents, and commits them onto the
+pull request branch — so the documentation is reviewed together with the code it
+describes, before the merge.
 
-## Goals
+A module groups any number of Apex classes, triggers, Lightning Web Components, custom
+objects and flows. The grouping is declared in [`docs/modules.json`](docs/modules.json).
 
-- Keep component documentation current without a quarterly documentation push.
-- Give new Backend and Frontend team members a readable architecture overview, reducing manual Knowledge Transfer.
-- Never commit directly to `main`. Every documentation change goes through a merge request.
+## How it runs
 
-## Status
+| | |
+|---|---|
+| Trigger | A pull request **opened** or **reopened** that touches `sample-sfdx-project/force-app/**` |
+| Not a trigger | Commits pushed to an already-open pull request (no `synchronize`), and plain branch pushes |
+| Generation | GitHub Copilot CLI, authenticated by the built-in `GITHUB_TOKEN` |
+| Output | `docs/modules/<module>.md`, plus a regenerated `docs/index.md` |
+| Commits as | `docs-agent`, onto the pull request's own branch |
 
-POC. The GitLab pipeline (`.gitlab-ci.yml`) runs on merges to `main` that change `sample-sfdx-project/force-app/`. It writes docs with GitHub Models by default (`ci/generate-docs.mjs`) or with Claude Code (`AI_PROVIDER=claude`), checks them, and opens a merge request from `docs/auto-update`. A GitHub Actions version is in `.github/workflows/salesforce-docs.yml`.
+One run per pull request, by design. A component changed again in a later commit on the
+same pull request keeps the document written when the pull request was opened. The
+reasoning, and how to change it, is in the header of
+[`.github/workflows/salesforce-docs.yml`](.github/workflows/salesforce-docs.yml).
+
+## Setup
+
+No secrets. The built-in `GITHUB_TOKEN` authenticates Copilot CLI, which needs:
+
+- the `copilot-requests: write` permission (already set in the workflow), and
+- the organization policy **Allow use of Copilot CLI billed to the organization**.
+
+Usage is billed to the organization. If that policy cannot be enabled, create a
+fine-grained token with the **Copilot Requests** permission, store it as a secret, and
+pass it as `COPILOT_GITHUB_TOKEN` in the generation step instead.
+
+To use an OpenAI-compatible API rather than Copilot CLI, set `LLM_PROVIDER=api` with
+`LLM_ENDPOINT`, `LLM_API_KEY` and `MODEL`.
 
 ## Folder layout
 
 ```
-Documentation agent/
-├── README.md                  This file
-├── .gitlab-ci.yml             GitLab pipeline (detect, generate, check, open MR)
 ├── .github/workflows/
-│   └── salesforce-docs.yml    GitHub Actions version (Claude Code)
+│   └── salesforce-docs.yml    The agent: detect, generate, check, commit
 ├── ci/
-│   └── generate-docs.mjs      GitHub Models generator used by the GitLab pipeline
-├── sample-sfdx-project/       Sample Salesforce DX project the agent documents
-└── docs/
-    ├── architecture.md        How the agent works end to end
-    ├── requirements.md        Prerequisites for building the agent
-    ├── decisions.md           Open decisions and their status
-    ├── templates/             Documentation templates per Salesforce metadata type
-    │   ├── apex-class.md
-    │   ├── apex-trigger.md
-    │   ├── lwc-component.md
-    │   ├── custom-object.md
-    │   └── flow.md
-    ├── prompts/
-    │   └── system-prompt.md   Instructions given to the LLM for every component
-    └── sample-output/         Hand-written examples of the expected docs
+│   └── generate-docs.mjs      Module mapping and generation (Node 20+, no dependencies)
+├── docs/
+│   ├── modules.json           Which components belong to which module
+│   ├── templates/module.md    The document shape the model fills
+│   ├── prompts/system-prompt.md   Instructions given to the model
+│   ├── architecture.md        How the agent works end to end
+│   ├── requirements.md        Prerequisites
+│   ├── decisions.md           Open decisions and their status
+│   ├── modules/               Generated: one document per module
+│   └── index.md               Generated: module index and object relationships
+└── sample-sfdx-project/       The Salesforce DX project the agent documents
 ```
 
-Generated docs go to `docs/apex/`, `docs/triggers/`, `docs/lwc/`, `docs/objects/`, `docs/flows/`, and `docs/index.md`.
+`docs/modules/` and `docs/index.md` are the only paths the agent may write to; the
+workflow fails the run if it writes anywhere else.
 
-## CI/CD variables (GitLab)
+## Adding a module
 
-| Variable | Needed for | Value |
-|---|---|---|
-| `GITHUB_MODELS_TOKEN` | `AI_PROVIDER=github-models` | GitHub fine-grained PAT with "Models: Read" |
-| `ANTHROPIC_API_KEY` | `AI_PROVIDER=claude` | Anthropic API key with a spend limit |
-| `GITLAB_PUSH_TOKEN` | Opening the merge request | Project access token, role Developer, scope `write_repository` |
+Add an entry to `docs/modules.json` naming its high-level components:
 
-Mark all three Masked and Protected.
+```json
+"invoicing": {
+  "title": "Invoicing",
+  "description": "Invoice data model and its validation flow.",
+  "components": ["custom-object:Invoice__c", "flow:Invoice_Validate_Amount"]
+}
+```
 
-## Running it
+Component keys are `<type>:<name>` with `*` wildcards, where type is one of
+`apex-class`, `apex-trigger`, `lwc`, `custom-object` or `flow`. First matching module
+wins. The list does not need to be exhaustive — the agent follows dependencies from the
+components you do name, so a change to a field of `Invoice__c` is documented through the
+object. Anything matching no module lands in `unassigned`, with a warning, so nothing is
+silently dropped.
 
-- Automatic: merge a change under `sample-sfdx-project/force-app/` into `main`.
-- Manual: Build > Pipelines > Run pipeline on `main`. Set `DRY_RUN=true` to skip the merge request and inspect the docs in the job artifacts, and `FROM_REF` to choose the starting commit.
+## Running it by hand
+
+Actions > Salesforce Docs Agent > Run workflow. `dry_run` prints the generated
+documents instead of committing them.
+
+A manual run documents the commit it is run on, compared against its parent. It does
+not commit (only a pull request run does), so use it to inspect output rather than to
+backfill documentation.
+
+## Running it locally
+
+The generator reads a plain `git diff` list, so it needs Node and git but no Salesforce
+CLI:
+
+```bash
+mkdir -p .sgd
+git diff --name-status HEAD~1 HEAD -- sample-sfdx-project/force-app > .sgd/changed-files.txt
+PROMPT_ONLY=true SOURCE_DIR=sample-sfdx-project/force-app TO=HEAD node ci/generate-docs.mjs
+```
+
+`PROMPT_ONLY=true` needs no credentials and writes nothing: it prints which modules it
+would regenerate and the prompt it would send. Drop it, with `LLM_PROVIDER=copilot` and
+a token in `GITHUB_TOKEN`, to generate for real.
+
+## What a person still decides
+
+The agent commits a document; it never merges. A module owner reviews the generated
+document as part of the pull request. The `## Manual notes` section of every document is
+preserved byte for byte across regenerations — that section is yours, and the workflow
+fails the run if the agent changes it.
